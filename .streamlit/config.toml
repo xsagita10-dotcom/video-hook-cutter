@@ -1,2 +1,12 @@
 [server]
 maxUploadSize = 300   # MB, batas ukuran video yang bisa di-upload
+
+[theme]
+base = "light"
+primaryColor = "#6C47FF"
+backgroundColor = "#F6F5FB"
+secondaryBackgroundColor = "#F0ECFF"
+textColor = "#16131F"
+
+[client]
+toolbarMode = "minimal"

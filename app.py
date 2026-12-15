@@ -11,6 +11,7 @@ Jalankan:  streamlit run app.py
 """
 
 import hmac
+import html
 import json
 import os
 import re
@@ -239,37 +240,161 @@ def analisis(data: dict, api_key: str, model: str, framework: str, catatan: str)
 
 
 # ------------------------------------------------------------------
-# Tampilan (Streamlit) — dibuat ramah HP
+# Tampilan (Streamlit) — desain custom, ramah HP
 # ------------------------------------------------------------------
 st.set_page_config(page_title="Video Hook Cutter", page_icon="✂️", layout="wide",
                    initial_sidebar_state="collapsed")
+
+WARNA = {"hook": "#FF5C39", "body": "#0EA5A4", "cta": "#F5A524"}
+IKON = {"hook": "🎣", "body": "📦", "cta": "👉"}
+
 st.markdown("""
 <style>
-  [data-testid="stSidebar"], [data-testid="collapsedControl"] {display: none;}
-  .block-container {padding-top: 1.2rem; max-width: 1100px;}
-  video {max-height: 320px; border-radius: 10px;}
-  @media (max-width: 640px) { video {max-height: 260px;} h1 {font-size: 1.6rem !important;} }
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+:root { --ink:#16131F; --muted:#6B6880; --line:#E9E6F2; --bg:#F6F5FB; --pri:#6C47FF; --pri2:#9B6BFF; }
+html, body, [class*="css"], .stApp, button, input, textarea { font-family:'Plus Jakarta Sans', sans-serif !important; }
+.stApp { background: var(--bg); }
+[data-testid="stSidebar"], [data-testid="collapsedControl"], [data-testid="stToolbar"],
+[data-testid="stDecoration"], header[data-testid="stHeader"], footer, #MainMenu { display:none !important; }
+.block-container { padding: 1.2rem 1.2rem 4rem; max-width: 1080px; }
+h1,h2,h3,h4 { color: var(--ink); letter-spacing:-.02em; }
+
+/* Hero */
+.hero { background: radial-gradient(120% 140% at 100% 0%, #3B2A8F 0%, #1B1530 55%, #120F1E 100%);
+  border-radius: 22px; padding: 22px 24px 18px; color:#fff; position:relative; overflow:hidden; margin-bottom: 14px; }
+.hero:after { content:""; position:absolute; width:260px; height:260px; right:-60px; top:-90px;
+  background: radial-gradient(circle, rgba(155,107,255,.55), transparent 65%); }
+.brand { display:flex; align-items:center; gap:12px; position:relative; z-index:1; }
+.logo { width:42px; height:42px; border-radius:12px; display:grid; place-items:center; font-size:22px;
+  background: linear-gradient(135deg, var(--pri), #FF5C39); box-shadow: 0 8px 24px rgba(108,71,255,.45); }
+.brand b { font-size:1.25rem; font-weight:800; letter-spacing:-.02em; }
+.brand span { display:block; font-size:.8rem; color:#BDB6E0; font-weight:500; }
+.tag { margin:14px 0 16px; color:#DCD6F7; font-size:.95rem; position:relative; z-index:1; }
+.steps { display:flex; gap:8px; position:relative; z-index:1; flex-wrap:wrap; }
+.step { display:flex; align-items:center; gap:8px; padding:7px 12px 7px 7px; border-radius:999px;
+  background: rgba(255,255,255,.07); color:#A8A1CC; font-size:.82rem; font-weight:600; border:1px solid rgba(255,255,255,.08); }
+.step i { font-style:normal; width:22px; height:22px; border-radius:50%; display:grid; place-items:center;
+  background: rgba(255,255,255,.12); font-size:.75rem; }
+.step.on { background:#fff; color:var(--ink); }
+.step.on i { background: var(--pri); color:#fff; }
+.step.done { color:#E8E4FF; }
+.step.done i { background:#2BD99F; color:#0B2B20; }
+
+/* Kartu */
+[class*="st-key-card"] { background:#fff; border:1px solid var(--line) !important; border-radius:20px !important;
+  box-shadow: 0 1px 2px rgba(22,19,31,.04), 0 10px 30px rgba(22,19,31,.06); padding: 18px !important; }
+[class*="st-key-seg"] { background:#fff; border:1px solid var(--line) !important; border-radius:16px !important;
+  box-shadow: 0 4px 14px rgba(22,19,31,.05); }
+.sec { display:flex; align-items:center; gap:10px; margin:2px 0 4px; }
+.sec .n { width:28px; height:28px; border-radius:9px; background:#F0ECFF; color:var(--pri);
+  display:grid; place-items:center; font-weight:800; font-size:.85rem; }
+.sec h3 { margin:0; padding:0; font-size:1.12rem; font-weight:800; }
+.sub { color:var(--muted); font-size:.88rem; margin: 0 0 6px 38px; }
+
+/* Upload */
+[data-testid="stFileUploaderDropzone"] { border:2px dashed #CBBEFF !important; background:#FAF8FF !important;
+  border-radius:16px !important; padding: 26px 16px !important; }
+[data-testid="stFileUploaderDropzone"] button { border-radius:10px !important; }
+
+/* Tombol */
+.stButton button, .stDownloadButton button { border-radius:12px !important; font-weight:700 !important;
+  padding:.6rem 1rem !important; transition: transform .08s ease; }
+.stButton button[kind="primary"], .stDownloadButton button[kind="primary"],
+[data-testid="stBaseButton-primary"] { background: linear-gradient(135deg, var(--pri), var(--pri2)) !important;
+  border:0 !important; color:#fff !important; box-shadow: 0 8px 20px rgba(108,71,255,.30); }
+.stButton button:active { transform: scale(.98); }
+
+/* Fitur */
+.feat { display:grid; grid-template-columns: repeat(3,1fr); gap:10px; margin-top:4px; }
+.feat div { background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px; }
+.feat b { display:block; color:var(--ink); font-size:.92rem; margin:6px 0 2px; }
+.feat span { color:var(--muted); font-size:.8rem; }
+.feat em { font-style:normal; font-size:1.2rem; }
+
+/* Segmen */
+.seg-h { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.badge { color:#fff; font-weight:800; font-size:.72rem; letter-spacing:.04em; padding:4px 9px; border-radius:8px; }
+.chip { background:#F3F1F9; color:#4A4660; font-size:.75rem; font-weight:600; padding:4px 8px; border-radius:8px; }
+.role { color:var(--muted); font-size:.78rem; font-weight:600; }
+.quote { margin:10px 0 8px; padding:10px 12px; background:#FAF9FD; border-radius:12px;
+  color:var(--ink); font-size:.93rem; line-height:1.45; border-left:4px solid var(--c); }
+.why { color:var(--muted); font-size:.8rem; line-height:1.4; }
+.bar { height:6px; background:#EEEBF5; border-radius:99px; margin:8px 0 2px; overflow:hidden; }
+.bar > div { height:100%; background: var(--c); border-radius:99px; }
+.colh { display:flex; align-items:center; gap:8px; font-weight:800; color:var(--ink); margin: 6px 0 8px; }
+.colh .dot { width:10px; height:10px; border-radius:50%; background:var(--c); }
+.colh small { color:var(--muted); font-weight:600; }
+
+/* Timeline */
+.tl { display:flex; gap:4px; height:46px; margin:6px 0 6px; }
+.tl div { border-radius:10px; color:#fff; font-size:.75rem; font-weight:800; display:flex; align-items:center;
+  justify-content:center; min-width:54px; white-space:nowrap; overflow:hidden; padding:0 6px; }
+.tl-total { color:var(--muted); font-size:.85rem; }
+.tl-total b { color:var(--ink); }
+
+video { max-height: 260px; width:auto !important; max-width:100%; border-radius:14px; background:#000; display:block; }
+@media (max-width: 640px) {
+  .block-container { padding: .6rem .7rem 4rem; }
+  .hero { padding:18px 16px 14px; border-radius:18px; }
+  .tag { font-size:.88rem; }
+  .step { font-size:.74rem; padding:5px 9px 5px 5px; }
+  .feat { grid-template-columns: 1fr; }
+  video { max-height: 260px; }
+}
 </style>
 """, unsafe_allow_html=True)
 
 ss = st.session_state
+e = html.escape
 
-# ---------- Kunci akses (wajib kalau dipasang online) ----------
+
+def hero(langkah_aktif: int):
+    nama = ["Upload", "Analisis AI", "Susun konten", "Export"]
+    items = []
+    for i, n in enumerate(nama, start=1):
+        kelas = "on" if i == langkah_aktif else ("done" if i < langkah_aktif else "")
+        tanda = "✓" if i < langkah_aktif else str(i)
+        items.append(f'<div class="step {kelas}"><i>{tanda}</i>{n}</div>')
+    st.markdown(f"""
+    <div class="hero">
+      <div class="brand"><div class="logo">✂️</div><div><b>Video Hook Cutter</b><span>AI Video Editor</span></div></div>
+      <div class="tag">Upload video, biarkan AI menemukan hook, body &amp; CTA terbaik, lalu rakit ulang dalam satu klik.</div>
+      <div class="steps">{''.join(items)}</div>
+    </div>""", unsafe_allow_html=True)
+
+
+def judul_bagian(no, teks, sub=""):
+    st.markdown(f'<div class="sec"><div class="n">{no}</div><h3>{e(teks)}</h3></div>'
+                + (f'<div class="sub">{e(sub)}</div>' if sub else ""), unsafe_allow_html=True)
+
+
+# ---------- Kunci akses ----------
 APP_PASSWORD = ambil_rahasia("APP_PASSWORD")
 if APP_PASSWORD and not ss.get("login"):
-    st.title("✂️ Video Hook Cutter")
-    sandi = st.text_input("Kata sandi", type="password")
-    if st.button("Masuk", type="primary"):
-        if hmac.compare_digest(sandi, APP_PASSWORD):
-            ss.login = True
-            st.rerun()
-        st.error("Kata sandi salah.")
+    hero(0)
+    with st.container(border=True, key="card_login"):
+        judul_bagian("🔒", "Masuk", "Aplikasi ini dilindungi kata sandi.")
+        sandi = st.text_input("Kata sandi", type="password", label_visibility="collapsed",
+                              placeholder="Masukkan kata sandi")
+        if st.button("Masuk", type="primary", use_container_width=True):
+            if hmac.compare_digest(sandi, APP_PASSWORD):
+                ss.login = True
+                st.rerun()
+            st.error("Kata sandi salah.")
     st.stop()
 
-# ---------- Judul + tombol Pengaturan ----------
-judul, tombol = st.columns([5, 1], vertical_alignment="center")
-judul.title("✂️ Video Hook Cutter")
-with tombol.popover("⚙️", help="Pengaturan", use_container_width=True):
+langkah = 1
+if ss.get("video"):
+    langkah = 2
+if ss.get("analisis"):
+    langkah = 3
+if ss.get("output"):
+    langkah = 4
+hero(langkah)
+
+# ---------- Bar pengaturan ----------
+kiri, kanan = st.columns([4, 1], vertical_alignment="center")
+with kanan.popover("⚙️ Pengaturan", use_container_width=True):
     st.markdown("**Pengaturan**")
     framework = st.selectbox("Framework copywriting", list(FRAMEWORKS), key="cfg_fw")
     st.caption(FRAMEWORKS[framework])
@@ -296,17 +421,16 @@ with tombol.popover("⚙️", help="Pengaturan", use_container_width=True):
                 from openai import OpenAI
                 OpenAI(api_key=openai_key).models.list()
                 st.success("OpenAI key OK")
-            except Exception as e:
-                st.error(f"OpenAI key gagal: {e}")
+            except Exception as ex:
+                st.error(f"OpenAI key gagal: {ex}")
             try:
                 import anthropic
                 anthropic.Anthropic(api_key=anthropic_key).messages.create(
                     model=model, max_tokens=5, messages=[{"role": "user", "content": "ping"}])
                 st.success(f"Anthropic key OK (model {model})")
-            except Exception as e:
-                st.error(f"Anthropic key / model gagal: {e}")
-
-st.caption(f"Framework: **{framework}** · ubah lewat tombol ⚙️")
+            except Exception as ex:
+                st.error(f"Anthropic key / model gagal: {ex}")
+kiri.markdown(f'<span class="chip">Framework: <b>{e(framework)}</b></span>', unsafe_allow_html=True)
 
 if not cek_ffmpeg():
     st.error("FFmpeg belum terpasang atau belum dikenali. Ikuti langkah instalasi di PANDUAN.md.")
@@ -314,122 +438,153 @@ if not cek_ffmpeg():
 
 
 def video_kecil(path, **kw):
-    """Preview video yang tidak memenuhi layar (di HP otomatis selebar layar)."""
-    kiri, _ = st.columns([2, 3])
-    with kiri:
+    a, _ = st.columns([3, 2])
+    with a:
         st.video(str(path), **kw)
 
 
 # ---------- Langkah 1: Upload ----------
-st.subheader("1. Upload video")
-upload = st.file_uploader("Pilih video (MP4, MOV, MKV, WEBM)", type=["mp4", "mov", "mkv", "webm", "m4v"])
-if upload is not None and ss.get("nama_upload") != upload.name + str(upload.size):
-    proyek = WORK_DIR / uuid.uuid4().hex[:8]
-    proyek.mkdir()
-    path = proyek / ("sumber" + Path(upload.name).suffix.lower())
-    path.write_bytes(upload.getbuffer())
-    for k in [k for k in ss.keys() if not (str(k).startswith("cfg_") or k == "login")]:
-        del ss[k]   # reset data video lama, pengaturan & login tetap
-    ss.nama_upload = upload.name + str(upload.size)
-    ss.proyek, ss.video = proyek, path
+with st.container(border=True, key="card_upload"):
+    judul_bagian(1, "Video sumber", "MP4, MOV, MKV atau WEBM · satu video per proyek")
+    upload = st.file_uploader("Pilih video", type=["mp4", "mov", "mkv", "webm", "m4v"],
+                              label_visibility="collapsed")
+    if upload is not None and ss.get("nama_upload") != upload.name + str(upload.size):
+        proyek = WORK_DIR / uuid.uuid4().hex[:8]
+        proyek.mkdir()
+        path = proyek / ("sumber" + Path(upload.name).suffix.lower())
+        path.write_bytes(upload.getbuffer())
+        for k in [k for k in ss.keys() if not (str(k).startswith("cfg_") or k == "login")]:
+            del ss[k]
+        ss.nama_upload = upload.name + str(upload.size)
+        ss.proyek, ss.video = proyek, path
+        st.rerun()
+    if ss.get("video"):
+        video_kecil(ss.video)
 
 if "video" not in ss:
-    st.info("Upload video untuk mulai.")
+    st.markdown("""
+    <div class="feat">
+      <div><em>🎧</em><b>Transkrip otomatis</b><span>Setiap kata diberi timestamp, jadi potongannya presisi.</span></div>
+      <div><em>🧠</em><b>Kerangka copywriting</b><span>AI memberi label hook, body &amp; CTA dengan AIDA, PAS atau BAB.</span></div>
+      <div><em>🎬</em><b>Rakit &amp; unduh</b><span>Pilih kombinasi, video langsung dipotong dan digabung.</span></div>
+    </div>""", unsafe_allow_html=True)
     st.stop()
 
-video_kecil(ss.video)
-
-# ---------- Langkah 2: Transkrip + analisis ----------
-st.subheader("2. Transkrip & analisis AI")
-if st.button("🔍 Transkrip & susun Hook / Body / CTA", type="primary", use_container_width=True):
-    if not openai_key or not anthropic_key:
-        st.error("API key belum diisi. Buka tombol ⚙️ → API key & model.")
-        st.stop()
-    try:
-        with st.status("Memproses…", expanded=True) as status:
-            st.write("Mengambil audio…")
-            audio = ss.proyek / "audio.mp3"
-            ambil_audio(ss.video, audio)
-            st.write("Mentranskrip (Whisper)…")
-            ss.transkrip = transkrip(audio, openai_key, bahasa.strip())
-            st.write(f"Menyusun kerangka {framework} (Claude)…")
-            ss.analisis = analisis(ss.transkrip, anthropic_key, model, framework, catatan)
-            (ss.proyek / "hasil_analisis.json").write_text(
-                json.dumps({"transkrip": ss.transkrip, "analisis": ss.analisis}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            status.update(label="Selesai ✅", state="complete")
-    except Exception as e:
-        st.error(f"Terjadi kesalahan: {e}")
-        st.stop()
+# ---------- Langkah 2: Analisis ----------
+with st.container(border=True, key="card_analisis"):
+    judul_bagian(2, "Analisis AI", f"Transkrip + susun kandidat dengan framework {framework}")
+    sudah = bool(ss.get("analisis"))
+    if st.button("🔄 Analisis ulang" if sudah else "✨ Analisis video",
+                 type="secondary" if sudah else "primary", use_container_width=True):
+        if not openai_key or not anthropic_key:
+            st.error("API key belum diisi. Buka ⚙️ Pengaturan → API key & model.")
+            st.stop()
+        try:
+            with st.status("Memproses…", expanded=True) as status:
+                st.write("Mengambil audio…")
+                audio = ss.proyek / "audio.mp3"
+                ambil_audio(ss.video, audio)
+                st.write("Mentranskrip (Whisper)…")
+                ss.transkrip = transkrip(audio, openai_key, bahasa.strip())
+                st.write(f"Menyusun kerangka {framework} (Claude)…")
+                ss.analisis = analisis(ss.transkrip, anthropic_key, model, framework, catatan)
+                (ss.proyek / "hasil_analisis.json").write_text(
+                    json.dumps({"transkrip": ss.transkrip, "analisis": ss.analisis}, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+                status.update(label="Selesai ✅", state="complete")
+            st.rerun()
+        except Exception as ex:
+            st.error(f"Terjadi kesalahan: {ex}")
+            st.stop()
+    if ss.get("analisis"):
+        st.markdown(f"**Ringkasan:** {e(ss.analisis.get('ringkasan', '-'))}")
+        with st.expander("📝 Transkrip lengkap"):
+            st.text(format_transkrip(ss.transkrip))
 
 if "analisis" not in ss:
     st.stop()
-
-with st.expander("📝 Transkrip lengkap"):
-    st.text(format_transkrip(ss.transkrip))
-
-st.markdown(f"**Ringkasan:** {ss.analisis.get('ringkasan', '-')}")
 
 segmen = ss.analisis["segmen"]
 if not segmen:
     st.warning("AI tidak menemukan segmen. Coba framework lain atau tambahkan catatan.")
     st.stop()
 
-# ---------- Langkah 3: Tinjau & pilih ----------
-st.subheader("3. Tinjau segmen & pilih kombinasi")
-kolom = st.columns(3)
-for kat, kol in zip(KATEGORI, kolom):
-    with kol:
-        st.markdown(f"### {LABEL_KATEGORI[kat]}")
+# ---------- Langkah 3: Susun konten ----------
+with st.container(border=True, key="card_susun"):
+    judul_bagian(3, "Susun konten", "Tinjau kandidat, lalu pilih urutannya di bawah")
+    kolom = st.columns(3)
+    for kat, kol in zip(KATEGORI, kolom):
         daftar = [s for s in segmen if s["kategori"] == kat]
-        if not daftar:
-            st.caption("Tidak ada kandidat.")
-        for s in daftar:
-            with st.container(border=True):
-                st.markdown(f"**{s['nama']}** · {s['mulai']:.1f}–{s['selesai']:.1f} dtk · _{s.get('peran', '')}_")
-                st.write(f"“{s.get('teks', '')}”")
-                st.caption(f"Skor {s.get('skor', '-')}/10 — {s.get('alasan', '')}")
-                # Preview disembunyikan; video hanya dimuat kalau tombol ini dinyalakan
-                if st.toggle("▶ Preview", key=f"pv_{s['id']}"):
-                    st.video(str(ss.video), start_time=int(s["mulai"]), end_time=int(s["selesai"]) + 1)
-                with st.expander("Atur waktu manual"):
-                    s["mulai"] = st.number_input("Mulai (dtk)", value=float(s["mulai"]), step=0.1,
-                                                 min_value=0.0, key=f"m_{s['id']}")
-                    s["selesai"] = st.number_input("Selesai (dtk)", value=float(s["selesai"]), step=0.1,
-                                                   min_value=0.0, key=f"s_{s['id']}")
+        with kol:
+            st.markdown(f'<div class="colh" style="--c:{WARNA[kat]}"><span class="dot"></span>'
+                        f'{IKON[kat]} {e(LABEL_KATEGORI[kat].split(" ", 1)[1])} <small>· {len(daftar)}</small></div>',
+                        unsafe_allow_html=True)
+            if not daftar:
+                st.caption("Tidak ada kandidat.")
+            for s in daftar:
+                with st.container(border=True, key=f"seg_{s['id']}"):
+                    dur = s["selesai"] - s["mulai"]
+                    skor = s.get("skor") or 0
+                    try:
+                        lebar = max(0, min(100, float(skor) * 10))
+                    except (TypeError, ValueError):
+                        lebar = 0
+                    st.markdown(f"""
+                    <div style="--c:{WARNA[kat]}">
+                      <div class="seg-h"><span class="badge" style="background:{WARNA[kat]}">{e(s['nama']).upper()}</span>
+                        <span class="chip">{s['mulai']:.1f}–{s['selesai']:.1f}s</span>
+                        <span class="chip">{dur:.1f} dtk</span>
+                        <span class="role">{e(str(s.get('peran', '')))}</span></div>
+                      <div class="quote">“{e(str(s.get('teks', '')))}”</div>
+                      <div class="bar"><div style="width:{lebar}%"></div></div>
+                      <div class="why">Skor {e(str(skor))}/10 · {e(str(s.get('alasan', '')))}</div>
+                    </div>""", unsafe_allow_html=True)
+                    if st.toggle("▶ Preview", key=f"pv_{s['id']}"):
+                        st.video(str(ss.video), start_time=int(s["mulai"]), end_time=int(s["selesai"]) + 1)
+                    with st.expander("Atur waktu manual"):
+                        s["mulai"] = st.number_input("Mulai (dtk)", value=float(s["mulai"]), step=0.1,
+                                                     min_value=0.0, key=f"m_{s['id']}")
+                        s["selesai"] = st.number_input("Selesai (dtk)", value=float(s["selesai"]), step=0.1,
+                                                       min_value=0.0, key=f"s_{s['id']}")
 
-st.markdown("#### Pilih urutan")
-st.caption("Urutan klik = urutan di video akhir. Boleh pilih lebih dari satu per kategori, atau kosongkan.")
-pilihan = []
-pk = st.columns(3)
-for kat, kol in zip(KATEGORI, pk):
-    opsi = {s["nama"]: s for s in segmen if s["kategori"] == kat}
-    with kol:
-        dipilih = st.multiselect(LABEL_KATEGORI[kat], list(opsi), default=list(opsi)[:1], key=f"pilih_{kat}")
-    pilihan += [opsi[n] for n in dipilih]
+    st.markdown("##### Urutan video akhir")
+    st.caption("Urutan klik = urutan di video. Boleh lebih dari satu per kategori, atau kosongkan.")
+    pilihan = []
+    pk = st.columns(3)
+    for kat, kol in zip(KATEGORI, pk):
+        opsi = {s["nama"]: s for s in segmen if s["kategori"] == kat}
+        with kol:
+            dipilih = st.multiselect(LABEL_KATEGORI[kat], list(opsi), default=list(opsi)[:1], key=f"pilih_{kat}")
+        pilihan += [opsi[n] for n in dipilih]
 
-if pilihan:
-    st.info("Urutan akhir: " + "  →  ".join(s["nama"] for s in pilihan)
-            + f"  (±{sum(s['selesai'] - s['mulai'] for s in pilihan):.1f} detik)")
+    if pilihan:
+        total = sum(max(0.1, s["selesai"] - s["mulai"]) for s in pilihan)
+        blok = "".join(
+            f'<div style="flex:{max(0.1, s["selesai"] - s["mulai"]):.2f};background:{WARNA[s["kategori"]]}">'
+            f'{e(s["nama"])}</div>' for s in pilihan)
+        st.markdown(f'<div class="tl">{blok}</div>'
+                    f'<div class="tl-total">Durasi total ± <b>{total:.1f} detik</b> · {len(pilihan)} potongan</div>',
+                    unsafe_allow_html=True)
 
-# ---------- Langkah 4: Render ----------
-st.subheader("4. Potong & gabungkan")
-if st.button("🎬 Buat video", type="primary", disabled=not pilihan, use_container_width=True):
-    salah = [s["nama"] for s in pilihan if s["selesai"] <= s["mulai"]]
-    if salah:
-        st.error("Waktu selesai harus lebih besar dari waktu mulai: " + ", ".join(salah))
-        st.stop()
-    output = ss.proyek / ("_".join(s["id"] for s in pilihan) + ".mp4")
-    try:
-        with st.spinner("FFmpeg sedang memotong & menggabungkan…"):
-            potong_dan_gabung(ss.video, pilihan, output)
-        ss.output = output
-    except Exception as e:
-        st.error(f"Gagal membuat video: {e}")
+# ---------- Langkah 4: Export ----------
+with st.container(border=True, key="card_export"):
+    judul_bagian(4, "Export", "Potong & gabungkan jadi satu MP4")
+    if st.button("🎬 Buat video", type="primary", disabled=not pilihan, use_container_width=True):
+        salah = [s["nama"] for s in pilihan if s["selesai"] <= s["mulai"]]
+        if salah:
+            st.error("Waktu selesai harus lebih besar dari waktu mulai: " + ", ".join(salah))
+            st.stop()
+        output = ss.proyek / ("_".join(s["id"] for s in pilihan) + ".mp4")
+        try:
+            with st.spinner("Memotong & menggabungkan…"):
+                potong_dan_gabung(ss.video, pilihan, output)
+            ss.output = output
+            st.rerun()
+        except Exception as ex:
+            st.error(f"Gagal membuat video: {ex}")
 
-if ss.get("output") and Path(ss.output).exists():
-    st.success(f"Video jadi: {Path(ss.output).name}")
-    video_kecil(ss.output)
-    st.download_button("⬇️ Unduh MP4", data=Path(ss.output).read_bytes(), file_name=Path(ss.output).name,
-                       mime="video/mp4", use_container_width=True)
+    if ss.get("output") and Path(ss.output).exists():
+        st.success(f"Video siap: {Path(ss.output).name}")
+        video_kecil(ss.output)
+        st.download_button("⬇️ Unduh MP4", data=Path(ss.output).read_bytes(), file_name=Path(ss.output).name,
+                           mime="video/mp4", type="primary", use_container_width=True)
