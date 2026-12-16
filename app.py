@@ -547,6 +547,23 @@ with st.container(border=True, key="card_susun"):
                         s["selesai"] = st.number_input("Selesai (dtk)", value=float(s["selesai"]), step=0.1,
                                                        min_value=0.0, key=f"s_{s['id']}")
 
+    def _nilai(x):
+        try:
+            return float(x.get("skor") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def pilih_terbaik():
+        """Pilih 1 Hook, 1 Body, 1 CTA dengan skor tertinggi, lalu minta render otomatis."""
+        for k in KATEGORI:
+            calon = [x for x in segmen if x["kategori"] == k]
+            # max() mengambil yang pertama kalau skornya sama (AI sudah mengurutkan dari terbaik)
+            ss[f"pilih_{k}"] = [max(calon, key=_nilai)["nama"]] if calon else []
+        ss.render_otomatis = True
+
+    st.button("⚡ Pilih skor tertinggi & gabungkan", type="primary", use_container_width=True,
+              on_click=pilih_terbaik, help="Otomatis memilih Hook, Body dan CTA dengan skor tertinggi, lalu langsung membuat videonya")
+
     st.markdown("##### Urutan video akhir")
     st.caption("Urutan klik = urutan di video. Boleh lebih dari satu per kategori, atau kosongkan.")
     pilihan = []
@@ -569,7 +586,8 @@ with st.container(border=True, key="card_susun"):
 # ---------- Langkah 4: Export ----------
 with st.container(border=True, key="card_export"):
     judul_bagian(4, "Export", "Potong & gabungkan jadi satu MP4")
-    if st.button("🎬 Buat video", type="primary", disabled=not pilihan, use_container_width=True):
+    klik = st.button("🎬 Buat video", type="primary", disabled=not pilihan, use_container_width=True)
+    if (klik or ss.pop("render_otomatis", False)) and pilihan:
         salah = [s["nama"] for s in pilihan if s["selesai"] <= s["mulai"]]
         if salah:
             st.error("Waktu selesai harus lebih besar dari waktu mulai: " + ", ".join(salah))
