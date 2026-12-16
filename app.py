@@ -376,6 +376,8 @@ h1,h2,h3,h4 { color: var(--ink); letter-spacing:-.02em; }
 /* Kartu */
 [class*="st-key-card"] { background:#fff; border:1px solid var(--line) !important; border-radius:20px !important;
   box-shadow: 0 1px 2px rgba(22,19,31,.04), 0 10px 30px rgba(22,19,31,.06); padding: 18px !important; }
+[class*="st-key-seg"][class*="_on"] { border:2px solid var(--pri) !important;
+  box-shadow: 0 0 0 4px rgba(108,71,255,.12), 0 8px 20px rgba(108,71,255,.15) !important; }
 [class*="st-key-seg"] { background:#fff; border:1px solid var(--line) !important; border-radius:16px !important;
   box-shadow: 0 4px 14px rgba(22,19,31,.05); }
 .sec { display:flex; align-items:center; gap:10px; margin:2px 0 4px; }
@@ -650,6 +652,20 @@ if not segmen:
     st.warning("AI tidak menemukan segmen. Coba framework lain atau tambahkan catatan.")
     st.stop()
 
+# Pilihan awal: kandidat pertama tiap kategori (sekali saja)
+for _k in KATEGORI:
+    if f"pilih_{_k}" not in ss:
+        _c = [x["nama"] for x in segmen if x["kategori"] == _k]
+        ss[f"pilih_{_k}"] = _c[:1]
+
+
+def pilih_satu(kat: str, nama: str):
+    """Tombol Pilih di kartu: jadikan kandidat ini pilihan kategori tsb (klik lagi = batal)."""
+    kunci = f"pilih_{kat}"
+    ss[kunci] = [] if ss.get(kunci) == [nama] else [nama]
+    ss.pop("output", None)
+
+
 # ---------- Langkah 3: Susun konten ----------
 with st.container(border=True, key="card_susun"):
     judul_bagian(3, "Susun konten", "Tinjau kandidat, lalu pilih urutannya di bawah")
@@ -663,7 +679,8 @@ with st.container(border=True, key="card_susun"):
             if not daftar:
                 st.caption("Tidak ada kandidat.")
             for s in daftar:
-                with st.container(border=True, key=f"seg_{s['id']}"):
+                terpilih = s["nama"] in ss.get(f"pilih_{kat}", [])
+                with st.container(border=True, key=f"seg_{s['id']}{'_on' if terpilih else ''}"):
                     dur = s["selesai"] - s["mulai"]
                     skor = s.get("skor") or 0
                     try:
@@ -681,7 +698,11 @@ with st.container(border=True, key="card_susun"):
                       <div class="bar"><div style="width:{lebar}%"></div></div>
                       <div class="why">Skor {e(str(skor))}/10 · {e(str(s.get('alasan', '')))}</div>
                     </div>""", unsafe_allow_html=True)
-                    if st.toggle("▶ Preview", key=f"pv_{s['id']}"):
+                    b1, b2 = st.columns([1, 1], vertical_alignment="center")
+                    b1.button("✓ Dipilih" if terpilih else "＋ Pilih", key=f"pl_{s['id']}",
+                              type="primary" if terpilih else "secondary", use_container_width=True,
+                              on_click=pilih_satu, args=(kat, s["nama"]))
+                    if b2.toggle("▶ Preview", key=f"pv_{s['id']}"):
                         st.video(str(ss.videos[s["video"]]["path"]), start_time=int(s["mulai"]), end_time=int(s["selesai"]) + 1)
                     with st.expander("Atur waktu manual"):
                         s["mulai"] = st.number_input("Mulai (dtk)", value=float(s["mulai"]), step=0.1,
@@ -713,7 +734,7 @@ with st.container(border=True, key="card_susun"):
     for kat, kol in zip(KATEGORI, pk):
         opsi = {s["nama"]: s for s in segmen if s["kategori"] == kat}
         with kol:
-            dipilih = st.multiselect(LABEL_KATEGORI[kat], list(opsi), default=list(opsi)[:1], key=f"pilih_{kat}")
+            dipilih = st.multiselect(LABEL_KATEGORI[kat], list(opsi), key=f"pilih_{kat}")
         pilihan += [opsi[n] for n in dipilih]
 
     if pilihan:
