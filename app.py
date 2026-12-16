@@ -582,26 +582,6 @@ with st.container(border=True, key="card_upload"):
                 st.markdown(f'<span class="badge" style="background:var(--pri)">{vid}</span> '
                             f'<span class="role">{e(v["nama"])}</span>', unsafe_allow_html=True)
                 st.video(str(v["path"]))
-        if len(vids) > 1:
-            st.caption("Tanpa AI: sambungkan semua video utuh sesuai urutan upload (V1 → V2 → …).")
-            with st.expander("Opsi gabungan"):
-                gaya_u, ukuran_u, isi_u = opsi_output("cfg_utuh")
-            if st.button("🔗 Gabung semua video utuh", use_container_width=True):
-                bagian = [{"path": v["path"], "mulai": 0.0, "selesai": durasi_video(v["path"])}
-                          for v in vids.values()]
-                out_u = ss.proyek / f"gabung_utuh_{gaya_u.split()[0].lower()}.mp4"
-                try:
-                    with st.spinner("Menggabungkan semua video…"):
-                        potong_dan_gabung(bagian, out_u, gaya_u, ukuran_u, isi_u)
-                    ss.output_utuh = out_u
-                except Exception as ex:
-                    st.error(f"Gagal menggabungkan: {ex}")
-            if ss.get("output_utuh") and Path(ss.output_utuh).exists():
-                st.success("Video gabungan siap")
-                video_kecil(ss.output_utuh)
-                st.download_button("⬇️ Unduh video gabungan", data=Path(ss.output_utuh).read_bytes(),
-                                   file_name=Path(ss.output_utuh).name, mime="video/mp4",
-                                   use_container_width=True, key="dl_utuh")
 if "video" not in ss:
     st.markdown("""
     <div class="feat">
@@ -660,9 +640,10 @@ for _k in KATEGORI:
 
 
 def pilih_satu(kat: str, nama: str):
-    """Tombol Pilih di kartu: jadikan kandidat ini pilihan kategori tsb (klik lagi = batal)."""
+    """Tombol Pilih di kartu: tambah ke pilihan (bisa beberapa); klik lagi = batal."""
     kunci = f"pilih_{kat}"
-    ss[kunci] = [] if ss.get(kunci) == [nama] else [nama]
+    sekarang = list(ss.get(kunci, []))
+    ss[kunci] = [n for n in sekarang if n != nama] if nama in sekarang else sekarang + [nama]
     ss.pop("output", None)
 
 
@@ -728,7 +709,7 @@ with st.container(border=True, key="card_susun"):
               on_click=pilih_terbaik, help="Otomatis memilih Hook, Body dan CTA dengan skor tertinggi, lalu langsung membuat videonya")
 
     st.markdown("##### Urutan video akhir")
-    st.caption("Urutan klik = urutan di video. Boleh lebih dari satu per kategori, atau kosongkan.")
+    st.caption("Urutan pilih = urutan di video. Bisa beberapa per kategori, atau kosongkan.")
     pilihan = []
     pk = st.columns(3)
     for kat, kol in zip(KATEGORI, pk):
