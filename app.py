@@ -98,42 +98,82 @@ GAYA_SAMBUNGAN = {
     "Zoom punch-in": "Potongan diselang-seling normal / zoom 12% — gaya kreator TikTok & Reels",
     "Langsung (jump cut)": "Potong langsung tanpa efek, hanya suara dihaluskan",
 }
+FORMAT_HASIL = {
+    "Ikuti video pertama": None,
+    "9:16 · TikTok / Reels / Shorts": (1080, 1920),
+    "1:1 · Feed": (1080, 1080),
+    "16:9 · YouTube": (1920, 1080),
+}
 FADE_AUDIO = 0.04   # detik, menghilangkan bunyi "klik" di sambungan
 CROSSFADE = 0.25    # detik
 ZOOM = 1.12
 
 
-def ukuran_video(path: Path) -> tuple[int, int]:
+def info_video(path: Path) -> dict:
+    """Ukuran tampil (sudah memperhitungkan rotasi HP) dan ada/tidaknya audio."""
     hasil = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-         "-of", "csv=p=0:s=x", str(path)], capture_output=True, text=True)
-    w, h = hasil.stdout.strip().split("x")[:2]
-    return int(w), int(h)
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=codec_type,width,height:stream_side_data=rotation:stream_tags=rotate",
+         "-of", "json", str(path)], capture_output=True, text=True)
+    data = json.loads(hasil.stdout or "{}")
+    w = h = 0
+    rot = 0
+    audio = False
+    for sdat in data.get("streams", []):
+        if sdat.get("codec_type") == "audio":
+            audio = True
+        if sdat.get("codec_type") == "video" and not w:
+            w, h = int(sdat.get("width", 0)), int(sdat.get("height", 0))
+            for sd in sdat.get("side_data_list", []) or []:
+                if "rotation" in sd:
+                    rot = int(float(sd["rotation"]))
+            rot = rot or int(float((sdat.get("tags") or {}).get("rotate", 0) or 0))
+    if abs(rot) % 180 == 90:
+        w, h = h, w
+    return {"w": w // 2 * 2, "h": h // 2 * 2, "audio": audio}
 
 
-def potong_dan_gabung(video: Path, potongan: list[dict], output: Path,
-                      gaya: str = "Halus (crossfade)") -> None:
-    """Potong tiap segmen (re-encode supaya presisi), haluskan sambungan, lalu gabungkan."""
+def potong_dan_gabung(potongan: list[dict], output: Path, gaya: str = "Halus (crossfade)",
+                      ukuran: tuple[int, int] | None = None, isi_penuh: bool = False) -> None:
+    """Potong tiap segmen dari video sumbernya masing-masing (seg["path"]), samakan ukuran,
+    haluskan sambungan, lalu gabungkan."""
     folder = output.parent / f"tmp_{uuid.uuid4().hex[:6]}"
     folder.mkdir()
-    total = durasi_video(video)
-    w, h = ukuran_video(video)
-    enc_v = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+    if ukuran is None:
+        i0 = info_video(potongan[0]["path"])
+        ukuran = (i0["w"], i0["h"])
+    w, h = ukuran
+    enc_v = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30"]
     enc_a = ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k"]
-    daftar, durasi = [], []
+    daftar, durasi, cache = [], [], {}
     for i, seg in enumerate(potongan):
+        src = Path(seg["path"])
+        if src not in cache:
+            cache[src] = (durasi_video(src), info_video(src))
+        total, info = cache[src]
         mulai = max(0.0, seg["mulai"] - PADDING_DETIK)
         selesai = min(total, seg["selesai"] + PADDING_DETIK)
         dur = max(0.1, selesai - mulai)
         fade = min(FADE_AUDIO, dur / 4)
         af = f"afade=t=in:d={fade:.3f},afade=t=out:st={dur - fade:.3f}:d={fade:.3f}"
-        vf = "setsar=1"
+        # Samakan ukuran semua potongan (video beda ukuran diberi bingkai hitam, tidak gepeng)
+        if isi_penuh:  # isi layar penuh, pinggir yang berlebih dipotong
+            vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30"
+        else:          # tampil utuh, sisa layar diberi bingkai hitam
+            vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                  f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps=30")
         if gaya.startswith("Zoom") and i % 2 == 1:
             zw, zh = int(w * ZOOM) // 2 * 2, int(h * ZOOM) // 2 * 2
-            vf = f"scale={zw}:{zh},crop={w}:{h},setsar=1"
+            vf += f",scale={zw}:{zh},crop={w}:{h}"
+        vf += ",setsar=1"
         part = folder / f"part_{i:02d}.mp4"
-        jalankan(["ffmpeg", "-y", "-ss", f"{mulai:.3f}", "-to", f"{selesai:.3f}", "-i", str(video),
-                  "-vf", vf, "-af", af, *enc_v, *enc_a, "-movflags", "+faststart", str(part)])
+        cmd = ["ffmpeg", "-y", "-ss", f"{mulai:.3f}", "-to", f"{selesai:.3f}", "-i", str(src)]
+        if info["audio"]:
+            cmd += ["-vf", vf, "-af", af]
+        else:  # video tanpa suara: beri audio hening supaya bisa digabung
+            cmd += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-vf", vf, "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
+        jalankan(cmd + [*enc_v, *enc_a, "-movflags", "+faststart", str(part)])
         daftar.append(part)
         durasi.append(durasi_video(part) or dur)
 
@@ -200,6 +240,8 @@ def transkrip(audio: Path, api_key: str, bahasa: str) -> dict:
 PROMPT_SISTEM = """Kamu adalah copywriter & editor video konten pendek (TikTok, Reels, Shorts) yang ahli.
 Tugasmu: dari transkrip bertimestamp, temukan bagian-bagian yang bisa dipakai sebagai HOOK, BODY dan CTA,
 lalu beri label sesuai framework yang diminta.
+Transkrip bisa berasal dari BEBERAPA video (V1, V2, ...). Setiap segmen HARUS menyebut video asalnya,
+dan satu segmen hanya boleh berasal dari satu video. Kandidat boleh diambil dari video mana saja.
 
 Aturan:
 - Pakai HANYA kalimat yang benar-benar ada di transkrip. Jangan mengarang teks.
@@ -214,7 +256,7 @@ Jawab HANYA dengan JSON valid, tanpa teks lain, dengan format:
 {
   "ringkasan": "1-2 kalimat isi video",
   "segmen": [
-    {"kategori": "hook|body|cta", "peran": "mis. Attention / Problem / Desire",
+    {"video": "V1", "kategori": "hook|body|cta", "peran": "mis. Attention / Problem / Desire",
      "mulai": 1.0, "selesai": 5.2, "teks": "kutipan teks segmen",
      "alasan": "kenapa bagian ini cocok", "skor": 1-10}
   ]
@@ -222,7 +264,12 @@ Jawab HANYA dengan JSON valid, tanpa teks lain, dengan format:
 
 
 def format_transkrip(data: dict) -> str:
-    return "\n".join(f"[{k['mulai']:.2f}-{k['selesai']:.2f}] {k['teks']}" for k in data["kalimat"])
+    """data = {"V1": transkrip, "V2": transkrip, ...}"""
+    bagian = []
+    for vid, d in data.items():
+        bagian.append(f"=== Video {vid} ===")
+        bagian += [f"[{vid} {k['mulai']:.2f}-{k['selesai']:.2f}] {k['teks']}" for k in d["kalimat"]]
+    return "\n".join(bagian)
 
 
 def ambil_json(teks: str) -> dict:
@@ -249,11 +296,12 @@ def analisis(data: dict, api_key: str, model: str, framework: str, catatan: str)
     pesan = (
         f"Framework: {framework} — {FRAMEWORKS[framework]}\n"
         f"Catatan tambahan dari user: {catatan or '-'}\n\n"
-        f"Transkrip bertimestamp (detik):\n{format_transkrip(data)}"
+        f"Jumlah video: {len(data)}\n"
+        f"Transkrip bertimestamp (detik, per video):\n{format_transkrip(data)}"
     )
     res = client.messages.create(
         model=model,
-        max_tokens=4000,
+        max_tokens=6000,
         system=PROMPT_SISTEM,
         messages=[{"role": "user", "content": pesan}],
     )
@@ -267,9 +315,12 @@ def analisis(data: dict, api_key: str, model: str, framework: str, catatan: str)
         kat = str(seg.get("kategori", "")).lower().strip()
         if kat not in KATEGORI:
             continue
+        vid = str(seg.get("video") or "V1").upper().strip()
+        if vid not in data:
+            vid = next(iter(data))
         seg = rapikan_ke_kata(
-            {**seg, "kategori": kat, "mulai": float(seg["mulai"]), "selesai": float(seg["selesai"])},
-            data["kata"],
+            {**seg, "video": vid, "kategori": kat, "mulai": float(seg["mulai"]), "selesai": float(seg["selesai"])},
+            data[vid]["kata"],
         )
         if seg["selesai"] <= seg["mulai"]:
             continue
@@ -479,6 +530,17 @@ if not cek_ffmpeg():
     st.stop()
 
 
+def opsi_output(prefix: str):
+    """Pilihan gaya sambungan + format hasil. Mengembalikan (gaya, ukuran, isi_penuh)."""
+    gaya = st.radio("Gaya sambungan", list(GAYA_SAMBUNGAN), horizontal=True, key=f"{prefix}_gaya")
+    st.caption(GAYA_SAMBUNGAN[gaya])
+    a, b = st.columns([3, 2], vertical_alignment="bottom")
+    fmt = a.selectbox("Format hasil", list(FORMAT_HASIL), key=f"{prefix}_fmt")
+    isi = b.toggle("Isi penuh layar", key=f"{prefix}_isi", disabled=FORMAT_HASIL[fmt] is None,
+                   help="Nyala: gambar memenuhi layar (pinggir terpotong). Mati: gambar utuh dengan bingkai hitam.")
+    return gaya, FORMAT_HASIL[fmt], bool(isi and FORMAT_HASIL[fmt])
+
+
 def video_kecil(path, **kw):
     a, _ = st.columns([3, 2])
     with a:
@@ -486,23 +548,58 @@ def video_kecil(path, **kw):
 
 
 # ---------- Langkah 1: Upload ----------
+MAKS_VIDEO = 5
 with st.container(border=True, key="card_upload"):
-    judul_bagian(1, "Video sumber", "MP4, MOV, MKV atau WEBM · satu video per proyek")
-    upload = st.file_uploader("Pilih video", type=["mp4", "mov", "mkv", "webm", "m4v"],
-                              label_visibility="collapsed")
-    if upload is not None and ss.get("nama_upload") != upload.name + str(upload.size):
+    judul_bagian(1, "Video sumber", f"MP4, MOV, MKV atau WEBM · bisa beberapa video sekaligus (maks. {MAKS_VIDEO})")
+    uploads = st.file_uploader("Pilih video", type=["mp4", "mov", "mkv", "webm", "m4v"],
+                               accept_multiple_files=True, label_visibility="collapsed")
+    tanda = "|".join(f"{u.name}:{u.size}" for u in uploads or [])
+    if uploads and ss.get("nama_upload") != tanda:
+        if len(uploads) > MAKS_VIDEO:
+            st.error(f"Maksimal {MAKS_VIDEO} video per proyek.")
+            st.stop()
         proyek = WORK_DIR / uuid.uuid4().hex[:8]
         proyek.mkdir()
-        path = proyek / ("sumber" + Path(upload.name).suffix.lower())
-        path.write_bytes(upload.getbuffer())
+        videos = {}
+        for i, u in enumerate(uploads, start=1):
+            path = proyek / (f"sumber_V{i}" + Path(u.name).suffix.lower())
+            path.write_bytes(u.getbuffer())
+            videos[f"V{i}"] = {"path": path, "nama": u.name}
         for k in [k for k in ss.keys() if not (str(k).startswith("cfg_") or k == "login")]:
             del ss[k]
-        ss.nama_upload = upload.name + str(upload.size)
-        ss.proyek, ss.video = proyek, path
+        ss.nama_upload = tanda
+        ss.proyek, ss.videos = proyek, videos
+        ss.video = True  # penanda: sudah ada video
         st.rerun()
-    if ss.get("video"):
-        video_kecil(ss.video)
 
+    if ss.get("videos"):
+        vids = ss.videos
+        kol = st.columns(min(len(vids), 3))
+        for i, (vid, v) in enumerate(vids.items()):
+            with kol[i % len(kol)]:
+                st.markdown(f'<span class="badge" style="background:var(--pri)">{vid}</span> '
+                            f'<span class="role">{e(v["nama"])}</span>', unsafe_allow_html=True)
+                st.video(str(v["path"]))
+        if len(vids) > 1:
+            st.caption("Tanpa AI: sambungkan semua video utuh sesuai urutan upload (V1 → V2 → …).")
+            with st.expander("Opsi gabungan"):
+                gaya_u, ukuran_u, isi_u = opsi_output("cfg_utuh")
+            if st.button("🔗 Gabung semua video utuh", use_container_width=True):
+                bagian = [{"path": v["path"], "mulai": 0.0, "selesai": durasi_video(v["path"])}
+                          for v in vids.values()]
+                out_u = ss.proyek / f"gabung_utuh_{gaya_u.split()[0].lower()}.mp4"
+                try:
+                    with st.spinner("Menggabungkan semua video…"):
+                        potong_dan_gabung(bagian, out_u, gaya_u, ukuran_u, isi_u)
+                    ss.output_utuh = out_u
+                except Exception as ex:
+                    st.error(f"Gagal menggabungkan: {ex}")
+            if ss.get("output_utuh") and Path(ss.output_utuh).exists():
+                st.success("Video gabungan siap")
+                video_kecil(ss.output_utuh)
+                st.download_button("⬇️ Unduh video gabungan", data=Path(ss.output_utuh).read_bytes(),
+                                   file_name=Path(ss.output_utuh).name, mime="video/mp4",
+                                   use_container_width=True, key="dl_utuh")
 if "video" not in ss:
     st.markdown("""
     <div class="feat">
@@ -523,11 +620,13 @@ with st.container(border=True, key="card_analisis"):
             st.stop()
         try:
             with st.status("Memproses…", expanded=True) as status:
-                st.write("Mengambil audio…")
-                audio = ss.proyek / "audio.mp3"
-                ambil_audio(ss.video, audio)
-                st.write("Mentranskrip (Whisper)…")
-                ss.transkrip = transkrip(audio, openai_key, bahasa.strip())
+                hasil_tr = {}
+                for vid, v in ss.videos.items():
+                    st.write(f"{vid}: mengambil audio & mentranskrip…")
+                    audio = ss.proyek / f"audio_{vid}.mp3"
+                    ambil_audio(v["path"], audio)
+                    hasil_tr[vid] = transkrip(audio, openai_key, bahasa.strip())
+                ss.transkrip = hasil_tr
                 st.write(f"Menyusun kerangka {framework} (Claude)…")
                 ss.analisis = analisis(ss.transkrip, anthropic_key, model, framework, catatan)
                 (ss.proyek / "hasil_analisis.json").write_text(
@@ -574,6 +673,7 @@ with st.container(border=True, key="card_susun"):
                     st.markdown(f"""
                     <div style="--c:{WARNA[kat]}">
                       <div class="seg-h"><span class="badge" style="background:{WARNA[kat]}">{e(s['nama']).upper()}</span>
+                        <span class="chip">🎞 {e(s.get('video', 'V1'))}</span>
                         <span class="chip">{s['mulai']:.1f}–{s['selesai']:.1f}s</span>
                         <span class="chip">{dur:.1f} dtk</span>
                         <span class="role">{e(str(s.get('peran', '')))}</span></div>
@@ -582,7 +682,7 @@ with st.container(border=True, key="card_susun"):
                       <div class="why">Skor {e(str(skor))}/10 · {e(str(s.get('alasan', '')))}</div>
                     </div>""", unsafe_allow_html=True)
                     if st.toggle("▶ Preview", key=f"pv_{s['id']}"):
-                        st.video(str(ss.video), start_time=int(s["mulai"]), end_time=int(s["selesai"]) + 1)
+                        st.video(str(ss.videos[s["video"]]["path"]), start_time=int(s["mulai"]), end_time=int(s["selesai"]) + 1)
                     with st.expander("Atur waktu manual"):
                         s["mulai"] = st.number_input("Mulai (dtk)", value=float(s["mulai"]), step=0.1,
                                                      min_value=0.0, key=f"m_{s['id']}")
@@ -620,7 +720,7 @@ with st.container(border=True, key="card_susun"):
         total = sum(max(0.1, s["selesai"] - s["mulai"]) for s in pilihan)
         blok = "".join(
             f'<div style="flex:{max(0.1, s["selesai"] - s["mulai"]):.2f};background:{WARNA[s["kategori"]]}">'
-            f'{e(s["nama"])}</div>' for s in pilihan)
+            f'{e(s["nama"])} · {e(s.get("video", ""))}</div>' for s in pilihan)
         st.markdown(f'<div class="tl">{blok}</div>'
                     f'<div class="tl-total">Durasi total ± <b>{total:.1f} detik</b> · {len(pilihan)} potongan</div>',
                     unsafe_allow_html=True)
@@ -628,8 +728,7 @@ with st.container(border=True, key="card_susun"):
 # ---------- Langkah 4: Export ----------
 with st.container(border=True, key="card_export"):
     judul_bagian(4, "Export", "Potong & gabungkan jadi satu MP4")
-    gaya = st.radio("Gaya sambungan", list(GAYA_SAMBUNGAN), horizontal=True, key="cfg_gaya")
-    st.caption(GAYA_SAMBUNGAN[gaya])
+    gaya, ukuran, isi = opsi_output("cfg")
     klik = st.button("🎬 Buat video", type="primary", disabled=not pilihan, use_container_width=True)
     if (klik or ss.pop("render_otomatis", False)) and pilihan:
         salah = [s["nama"] for s in pilihan if s["selesai"] <= s["mulai"]]
@@ -639,7 +738,8 @@ with st.container(border=True, key="card_export"):
         output = ss.proyek / ("_".join(s["id"] for s in pilihan) + f"_{gaya.split()[0].lower()}.mp4")
         try:
             with st.spinner("Memotong & menggabungkan…"):
-                potong_dan_gabung(ss.video, pilihan, output, gaya)
+                potong_dan_gabung([{**s, "path": ss.videos[s["video"]]["path"]} for s in pilihan], output, gaya,
+                                  ukuran, isi)
             ss.output = output
             st.rerun()
         except Exception as ex:
