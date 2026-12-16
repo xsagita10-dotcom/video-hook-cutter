@@ -93,28 +93,70 @@ def ambil_audio(video: Path, audio: Path) -> None:
               "-b:a", "48k", str(audio)])
 
 
-def potong_dan_gabung(video: Path, potongan: list[dict], output: Path) -> None:
-    """Potong tiap segmen (re-encode supaya presisi) lalu gabungkan."""
+GAYA_SAMBUNGAN = {
+    "Halus (crossfade)": "Gambar & suara saling memudar ±0,25 detik di setiap sambungan",
+    "Zoom punch-in": "Potongan diselang-seling normal / zoom 12% — gaya kreator TikTok & Reels",
+    "Langsung (jump cut)": "Potong langsung tanpa efek, hanya suara dihaluskan",
+}
+FADE_AUDIO = 0.04   # detik, menghilangkan bunyi "klik" di sambungan
+CROSSFADE = 0.25    # detik
+ZOOM = 1.12
+
+
+def ukuran_video(path: Path) -> tuple[int, int]:
+    hasil = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+         "-of", "csv=p=0:s=x", str(path)], capture_output=True, text=True)
+    w, h = hasil.stdout.strip().split("x")[:2]
+    return int(w), int(h)
+
+
+def potong_dan_gabung(video: Path, potongan: list[dict], output: Path,
+                      gaya: str = "Halus (crossfade)") -> None:
+    """Potong tiap segmen (re-encode supaya presisi), haluskan sambungan, lalu gabungkan."""
     folder = output.parent / f"tmp_{uuid.uuid4().hex[:6]}"
     folder.mkdir()
     total = durasi_video(video)
-    daftar = []
+    w, h = ukuran_video(video)
+    enc_v = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+    enc_a = ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k"]
+    daftar, durasi = [], []
     for i, seg in enumerate(potongan):
         mulai = max(0.0, seg["mulai"] - PADDING_DETIK)
         selesai = min(total, seg["selesai"] + PADDING_DETIK)
+        dur = max(0.1, selesai - mulai)
+        fade = min(FADE_AUDIO, dur / 4)
+        af = f"afade=t=in:d={fade:.3f},afade=t=out:st={dur - fade:.3f}:d={fade:.3f}"
+        vf = "setsar=1"
+        if gaya.startswith("Zoom") and i % 2 == 1:
+            zw, zh = int(w * ZOOM) // 2 * 2, int(h * ZOOM) // 2 * 2
+            vf = f"scale={zw}:{zh},crop={w}:{h},setsar=1"
         part = folder / f"part_{i:02d}.mp4"
-        jalankan([
-            "ffmpeg", "-y", "-ss", f"{mulai:.3f}", "-to", f"{selesai:.3f}", "-i", str(video),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k",
-            "-movflags", "+faststart", str(part),
-        ])
+        jalankan(["ffmpeg", "-y", "-ss", f"{mulai:.3f}", "-to", f"{selesai:.3f}", "-i", str(video),
+                  "-vf", vf, "-af", af, *enc_v, *enc_a, "-movflags", "+faststart", str(part)])
         daftar.append(part)
+        durasi.append(durasi_video(part) or dur)
 
-    list_file = folder / "daftar.txt"
-    list_file.write_text("".join(f"file '{p.name}'\n" for p in daftar), encoding="utf-8")
-    jalankan(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
-              "-c", "copy", "-movflags", "+faststart", str(output)])
+    if gaya.startswith("Halus") and len(daftar) > 1:
+        t = min(CROSSFADE, min(durasi) / 3)
+        cmd = ["ffmpeg", "-y"]
+        for part in daftar:
+            cmd += ["-i", str(part)]
+        filt, v_prev, a_prev, panjang = [], "[0:v]", "[0:a]", durasi[0]
+        for i in range(1, len(daftar)):
+            offset = panjang - t
+            v_out, a_out = f"[v{i}]", f"[a{i}]"
+            filt.append(f"{v_prev}[{i}:v]xfade=transition=fade:duration={t:.3f}:offset={offset:.3f}{v_out}")
+            filt.append(f"{a_prev}[{i}:a]acrossfade=d={t:.3f}{a_out}")
+            v_prev, a_prev, panjang = v_out, a_out, panjang + durasi[i] - t
+        cmd += ["-filter_complex", ";".join(filt), "-map", v_prev, "-map", a_prev,
+                *enc_v, *enc_a, "-movflags", "+faststart", str(output)]
+        jalankan(cmd)
+    else:
+        list_file = folder / "daftar.txt"
+        list_file.write_text("".join(f"file '{p.name}'\n" for p in daftar), encoding="utf-8")
+        jalankan(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                  "-c", "copy", "-movflags", "+faststart", str(output)])
     shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -586,16 +628,18 @@ with st.container(border=True, key="card_susun"):
 # ---------- Langkah 4: Export ----------
 with st.container(border=True, key="card_export"):
     judul_bagian(4, "Export", "Potong & gabungkan jadi satu MP4")
+    gaya = st.radio("Gaya sambungan", list(GAYA_SAMBUNGAN), horizontal=True, key="cfg_gaya")
+    st.caption(GAYA_SAMBUNGAN[gaya])
     klik = st.button("🎬 Buat video", type="primary", disabled=not pilihan, use_container_width=True)
     if (klik or ss.pop("render_otomatis", False)) and pilihan:
         salah = [s["nama"] for s in pilihan if s["selesai"] <= s["mulai"]]
         if salah:
             st.error("Waktu selesai harus lebih besar dari waktu mulai: " + ", ".join(salah))
             st.stop()
-        output = ss.proyek / ("_".join(s["id"] for s in pilihan) + ".mp4")
+        output = ss.proyek / ("_".join(s["id"] for s in pilihan) + f"_{gaya.split()[0].lower()}.mp4")
         try:
             with st.spinner("Memotong & menggabungkan…"):
-                potong_dan_gabung(ss.video, pilihan, output)
+                potong_dan_gabung(ss.video, pilihan, output, gaya)
             ss.output = output
             st.rerun()
         except Exception as ex:
